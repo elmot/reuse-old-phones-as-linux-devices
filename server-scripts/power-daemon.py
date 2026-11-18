@@ -32,6 +32,7 @@ SCREEN_TIMEOUT_SEC = 60
 LONG_PRESS_SEC = 3.0
 BACKLIGHT_ON_LEVEL = 160
 EXIT_SHUTDOWN = 42
+AUTO_ON = "--auto-on" in sys.argv
 
 
 def write_sysfs(path, value):
@@ -54,6 +55,16 @@ def find_power_input():
     return "/dev/input/event1"
 
 
+def get_iface_ip(iface):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        res = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", iface.encode()))
+        s.close()
+        return socket.inet_ntoa(res[20:24])
+    except OSError:
+        return "N/A"
+
+
 def get_wifi_status():
     state = "DOWN"
     try:
@@ -74,18 +85,7 @@ def get_wifi_status():
     except OSError:
         pass
 
-    ip_addr = "N/A"
-    try:
-        # Read IPv4 from SIOCGIFADDR ioctl (0x8915) without spawning subprocesses
-        import fcntl
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        res = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", b"wlan0"))
-        ip_addr = socket.inet_ntoa(res[20:24])
-        s.close()
-    except OSError:
-        pass
-
-    return state, signal, ip_addr
+    return state, signal, get_iface_ip("wlan0"), get_iface_ip("rndis0")
 
 
 def get_system_info():
@@ -178,7 +178,7 @@ def render_fb(lines):
 
 
 def screen_on():
-    state, signal, ip_addr = get_wifi_status()
+    state, signal, ip_addr, usb_ip = get_wifi_status()
     fs_info, cpu_load, cpu_temp = get_system_info()
     lines = [
         ("MEIZU U10 - ALPINE SERVER", "title", (100, 210, 255, 255)),
@@ -188,15 +188,18 @@ def screen_on():
         ("", "body", (255, 255, 255, 255)),
         (f"Wi-Fi status : {state}", "body", (140, 240, 140, 255)),
         (f"Signal       : {signal}", "body", (140, 240, 140, 255)),
-        (f"IP address   : {ip_addr}", "body", (140, 240, 140, 255)),
+        (f"Wi-Fi IP     : {ip_addr}", "body", (140, 240, 140, 255)),
+        (f"USB IP       : {usb_ip}", "body", (140, 240, 140, 255)),
         (f"FS (/)       : {fs_info}", "body", (180, 220, 255, 255)),
         (f"CPU load     : {cpu_load}", "body", (180, 220, 255, 255)),
         (f"CPU temp     : {cpu_temp}", "body", (180, 220, 255, 255)),
+        (f"Auto-boot    : {'ENABLED' if AUTO_ON else 'DISABLED'}", "body", (140, 240, 140, 255) if AUTO_ON else (255, 180, 90, 255)),
         ("", "body", (255, 255, 255, 255)),
         ("To make changes (e.g. Wi-Fi):", "body", (255, 255, 255, 255)),
         ("1. Hold Power 3s to shut down", "body", (200, 200, 200, 255)),
         ("2. Power the phone back on", "body", (200, 200, 200, 255)),
-        ("3. Unlock Android within 1 minute", "body", (200, 200, 200, 255)),
+        ("3. Wait until Android is booted", "body", (200, 200, 200, 255)),
+        ("4. Unlock phone within 1 min", "body", (200, 200, 200, 255)),
     ]
     write_sysfs(FB_BLANK_PATH, 0)
     render_fb(lines)

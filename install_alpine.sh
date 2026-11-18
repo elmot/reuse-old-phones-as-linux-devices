@@ -48,8 +48,10 @@ MNT="/data/local/alpine"
 TMP="/data/local/tmp/alpine.tar"
 START="/data/local/start-alpine.sh"
 
-echo "==> Stopping existing sshd and unmounting previous mounts (if any)..."
+echo "==> Stopping existing daemons and unmounting previous mounts (if any)..."
 pkill -x sshd 2>/dev/null || true
+pkill -x dnsmasq 2>/dev/null || true
+pkill -x udhcpc 2>/dev/null || true
 sleep 1
 for try in 1 2 3 4 5; do
     grep -q " $MNT" /proc/mounts || break
@@ -94,8 +96,10 @@ if [ -f /data/local/tmp/power-daemon.py ]; then
     chmod 755 "$MNT/usr/local/bin/power-daemon.py"
 fi
 
-echo "==> Configuring DNS (/etc/resolv.conf)..."
-echo "nameserver 8.8.8.8" > "$MNT/etc/resolv.conf"
+echo "==> Configuring DNS (/etc/resolv.conf & /etc/udhcpc/udhcpc.conf)..."
+printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$MNT/etc/resolv.conf"
+mkdir -p "$MNT/etc/udhcpc"
+echo 'NO_DNS="rndis0"' > "$MNT/etc/udhcpc/udhcpc.conf"
 
 echo "==> Writing start script $START..."
 cat > "$START" <<'SH'
@@ -125,6 +129,26 @@ grep -q " $MNT/proc " /proc/mounts || mount -t proc proc "$MNT/proc"
 grep -q " $MNT/sys " /proc/mounts || mount -t sysfs sysfs "$MNT/sys"
 grep -q " $MNT/tmp " /proc/mounts || mount -t tmpfs tmpfs "$MNT/tmp"
 
+DNS_OUT=""
+for prop in net.dns1 net.dns2; do
+    ip="$(getprop "$prop" 2>/dev/null)"
+    case "$ip" in
+        ""|fe80:*) ;;
+        *) DNS_OUT="${DNS_OUT}nameserver ${ip}\n" ;;
+    esac
+done
+DNS_OUT="${DNS_OUT}nameserver 8.8.8.8\nnameserver 1.1.1.1\n"
+if [ -x "$MNT/usr/sbin/dnsmasq" ]; then
+    DNS_TARGET="$MNT/run/upstream-resolv.conf"
+else
+    DNS_TARGET="$MNT/etc/resolv.conf"
+fi
+NEW_DNS="$(printf '%b' "$DNS_OUT")"
+if [ "$(cat "$DNS_TARGET" 2>/dev/null)" != "$NEW_DNS" ]; then
+    printf '%s\n' "$NEW_DNS" > "${DNS_TARGET}.tmp" && mv "${DNS_TARGET}.tmp" "$DNS_TARGET"
+fi
+
+chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/dnsmasq ] && { pidof dnsmasq >/dev/null || /usr/sbin/dnsmasq; } || true'
 chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/sshd ] && { pgrep -x sshd >/dev/null || /usr/sbin/sshd; } || true'
 
 if [ "$#" -gt 0 ]; then
@@ -142,14 +166,22 @@ echo "==> Verifying Alpine & network, then installing OpenSSH, sudo, and display
     ping -c 3 8.8.8.8
     ping -c 3 google.com
 
-    apk add --no-cache openssh sudo python3 py3-pillow font-dejavu
+    apk add --no-cache openssh sudo dnsmasq python3 py3-pillow font-dejavu
     ssh-keygen -A
     adduser -D meizu-user
     echo "meizu-user:$(printf "%s" "'"$PASS_B64"'" | base64 -d)" | chpasswd
     addgroup meizu-user wheel
+    addgroup -g 3003 aid_inet
+    addgroup -g 3004 aid_net_raw
+    addgroup meizu-user aid_inet
+    addgroup meizu-user aid_net_raw
+    printf "listen-address=127.0.0.1\nbind-interfaces\ngroup=aid_inet\nresolv-file=/run/upstream-resolv.conf\n" > /etc/dnsmasq.conf
+    cp /etc/resolv.conf /run/upstream-resolv.conf
+    pidof dnsmasq >/dev/null || /usr/sbin/dnsmasq
+    echo "nameserver 127.0.0.1" > /etc/resolv.conf
     echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/wheel
     chmod 440 /etc/sudoers.d/wheel
-    chmod 4755 /usr/bin/sudo
+    chmod 4755 /usr/bin/sudo /bin/busybox
     pgrep -x sshd >/dev/null || /usr/sbin/sshd
     pgrep -a sshd
 '
