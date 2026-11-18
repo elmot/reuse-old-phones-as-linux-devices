@@ -13,7 +13,7 @@ PASS_B64="$(printf '%s' "$USER_PASS" | base64 -w0)"
 
 echo ""
 echo "Auto-boot on charger: automatically boots the phone when a charger is connected and battery > 3%."
-read -rp "Install auto-boot-charger.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_CHARGER
+read -rp "Install auto-boot-charger.sh to Magisk (/data/adb/post-fs-data.d/)? [y/N]: " INSTALL_CHARGER
 
 echo ""
 echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
@@ -155,9 +155,9 @@ echo "==> Running setup on device..."
 adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
 
 if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
-    echo "==> Installing auto-boot-charger.sh to /data/adb/service.d/..."
+    echo "==> Installing auto-boot-charger.sh to /data/adb/post-fs-data.d/..."
     adb push "$SCRIPTS_DIR/auto-boot-charger.sh" /data/local/tmp/auto-boot-charger.sh
-    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/auto-boot-charger.sh /data/adb/service.d/auto-boot-charger.sh && chmod 755 /data/adb/service.d/auto-boot-charger.sh'"
+    adb shell "su -mm -c 'mkdir -p /data/adb/post-fs-data.d && mv /data/local/tmp/auto-boot-charger.sh /data/adb/post-fs-data.d/auto-boot-charger.sh && chmod 755 /data/adb/post-fs-data.d/auto-boot-charger.sh'"
 fi
 
 if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then

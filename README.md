@@ -118,11 +118,11 @@ Two helper scripts are prepared in `server-scripts/` (they are **not** installed
 - [`server-scripts/auto-boot-charger.sh`](server-scripts/auto-boot-charger.sh): When the phone powers on into offline charger mode (`ro.bootmode=charger`), waits until battery capacity is over `3%` and reboots into Android.
 - [`server-scripts/boot-alpine.sh`](server-scripts/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and if the screen is still locked: stops Android UI (`stop`), turns off the backlight, and launches [`server-scripts/power-daemon.py`](server-scripts/power-daemon.py) (installed to `/usr/local/bin/power-daemon.py` inside Alpine; short Power press shows Wi-Fi/IP/instructions on `/dev/graphics/fb0` for 1 minute, 3s Power hold vibrates and shuts down gracefully).
 
-To install them manually into Magisk (`service.d`), run:
+To install them manually into Magisk (`post-fs-data.d` / `service.d`), run:
 ```bash
 adb push server-scripts/auto-boot-charger.sh /data/local/tmp/
 adb push server-scripts/boot-alpine.sh /data/local/tmp/
-adb shell "su -mm -c 'mv /data/local/tmp/auto-boot-charger.sh /data/local/tmp/boot-alpine.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/auto-boot-charger.sh /data/adb/service.d/boot-alpine.sh'"
+adb shell "su -mm -c 'mkdir -p /data/adb/post-fs-data.d /data/adb/service.d && mv /data/local/tmp/auto-boot-charger.sh /data/adb/post-fs-data.d/ && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/ && chmod 755 /data/adb/post-fs-data.d/auto-boot-charger.sh /data/adb/service.d/boot-alpine.sh'"
 ```
 
 ---
