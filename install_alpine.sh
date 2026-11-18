@@ -20,13 +20,14 @@ echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (
 read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_BOOT
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPTS_DIR="$DIR/server-scripts"
 TMP="/data/local/tmp/alpine.tar"
 TAR_TMP="$(mktemp)"
 SETUP_TMP="$(mktemp)"
 trap 'rm -f "$TAR_TMP" "$SETUP_TMP"' EXIT
 
 echo "==> Decompressing Alpine minirootfs..."
-gzip -dc "$DIR"/alpine-minirootfs-*.tar.gz > "$TAR_TMP"
+gzip -dc "$SCRIPTS_DIR"/alpine-minirootfs-*.tar.gz > "$TAR_TMP"
 
 cat > "$SETUP_TMP" <<'EOF'
 #!/system/bin/sh
@@ -149,18 +150,18 @@ adb wait-for-device
 echo "==> Pushing Alpine tarball, setup script, and power-daemon.py..."
 adb push "$TAR_TMP" "$TMP"
 adb push "$SETUP_TMP" /data/local/tmp/setup.sh
-adb push "$DIR/power-daemon.py" /data/local/tmp/power-daemon.py
+adb push "$SCRIPTS_DIR/power-daemon.py" /data/local/tmp/power-daemon.py
 echo "==> Running setup on device..."
 adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
 
 if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
     echo "==> Installing auto-boot-charger.sh to /data/adb/service.d/..."
-    adb push "$DIR/auto-boot-charger.sh" /data/local/tmp/auto-boot-charger.sh
+    adb push "$SCRIPTS_DIR/auto-boot-charger.sh" /data/local/tmp/auto-boot-charger.sh
     adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/auto-boot-charger.sh /data/adb/service.d/auto-boot-charger.sh && chmod 755 /data/adb/service.d/auto-boot-charger.sh'"
 fi
 
 if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
     echo "==> Installing boot-alpine.sh to /data/adb/service.d/..."
-    adb push "$DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
+    adb push "$SCRIPTS_DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
     adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh'"
 fi
