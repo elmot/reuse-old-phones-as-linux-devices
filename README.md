@@ -9,9 +9,7 @@
 - Python
 - **mtkclient**: https://github.com/bkerler/mtkclient
 - Android platform tools (`adb`)
-- **Magisk APK** downloaded: https://github.com/topjohnwu/Magisk (`v30.7` is verified and working on Android 6.0)
-
-> **Note:** If the phone is already rooted, you may skip `mtkclient` and all rooting steps in Section 2.
+- **Magisk APK** downloaded: https://github.com/topjohnwu/Magisk (`v30.7` is verified and working on Android 6.0; Magisk root is required)
 
 ---
 
@@ -87,25 +85,42 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 
 ---
 
-## 4. Installing Alpine Linux (20 GB ext4 Chroot + OpenSSH)
+## 4. Installing Alpine Linux (16+ GB ext4 Chroot + OpenSSH)
 
 1. Connect the rooted phone via USB with ADB debugging enabled and run:
    ```bash
    ./alpine-install/install_alpine.sh
    ```
-   This will:
+   It will prompt you for the `meizu-user` password at the start, then:
    - Push `alpine-install/alpine-minirootfs-*.tar.gz`
    - Create an ext4 image at `/data/local/alpine.bin` sized to `free space - 2 GB` (minimum `16 GB`)
    - Mount it at `/data/local/alpine` and unpack the rootfs
-   - Install `openssh`, generate SSH host keys, and create `meizu-user` (empty password, forced to change on first login)
-   - Write `/data/local/start-alpine.sh` and run basic checks (Alpine version, `sshd`, `ping`)
+   - Verify Alpine version and network (`ping 8.8.8.8`, `ping google.com`)
+   - Install `openssh` and `sudo`, generate SSH host keys, and create `meizu-user` (in `wheel` group, able to run `sudo` / `sudo su`) with the password you entered
+   - Write `/data/local/start-alpine.sh` and start `sshd`
 
 2. **Start Alpine chroot** (automatically elevates with `su -mm` and starts `sshd`):
    ```bash
    adb shell /data/local/start-alpine.sh
    ```
 
-3. **SSH into the phone** (first login uses an empty password and prompts you to set one):
+3. **SSH into the phone**:
    ```bash
    ssh meizu-user@<phone-ip>
    ```
+
+---
+
+## 5. Optional Boot Automation Scripts (Magisk)
+
+Two helper scripts are prepared in `alpine-install/` (they are **not** installed into Magisk automatically):
+
+- [`alpine-install/auto-boot-charger.sh`](alpine-install/auto-boot-charger.sh): When the phone powers on into offline charger mode (`ro.bootmode=charger`), waits until battery capacity is over `3%` and reboots into Android.
+- [`alpine-install/boot-alpine.sh`](alpine-install/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and stops the Android UI (`stop`) if the screen is still locked.
+
+To install them into Magisk (e.g. `service.d`), run:
+```bash
+adb push alpine-install/auto-boot-charger.sh /data/local/tmp/
+adb push alpine-install/boot-alpine.sh /data/local/tmp/
+adb shell "su -mm -c 'mv /data/local/tmp/auto-boot-charger.sh /data/local/tmp/boot-alpine.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/auto-boot-charger.sh /data/adb/service.d/boot-alpine.sh'"
+```
