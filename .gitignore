@@ -1,0 +1,6 @@
+.venv/
+venv/
+magisk_patched*
+*.apk
+mtkclient/
+dump/
