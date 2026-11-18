@@ -28,7 +28,7 @@ KEY_POWER = 116
 INPUT_EVENT_FMT = "llHHI"
 INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
 
-SCREEN_TIMEOUT_SEC = 180
+SCREEN_TIMEOUT_SEC = 60
 LONG_PRESS_SEC = 3.0
 BACKLIGHT_ON_LEVEL = 160
 EXIT_SHUTDOWN = 42
@@ -102,7 +102,7 @@ def get_font(size):
         return ImageFont.load_default()
 
 
-def render_fb():
+def render_fb(lines):
     try:
         with open(FB_SIZE_PATH, "r") as f:
             vw, vh = [int(x) for x in f.read().strip().split(",")]
@@ -120,28 +120,12 @@ def render_fb():
     title_font = get_font(34)
     body_font = get_font(24)
 
-    state, signal, ip_addr = get_wifi_status()
-    lines = [
-        ("MEIZU U10 - ALPINE SERVER", title_font, (100, 210, 255, 255)),
-        ("", body_font, (255, 255, 255, 255)),
-        ("Android UI is blocked.", body_font, (255, 180, 90, 255)),
-        ("Screen will turn off in 3 minutes.", body_font, (220, 220, 220, 255)),
-        ("", body_font, (255, 255, 255, 255)),
-        (f"Wi-Fi status : {state}", body_font, (140, 240, 140, 255)),
-        (f"Signal       : {signal}", body_font, (140, 240, 140, 255)),
-        (f"IP address   : {ip_addr}", body_font, (140, 240, 140, 255)),
-        ("", body_font, (255, 255, 255, 255)),
-        ("To make changes (e.g. Wi-Fi):", body_font, (255, 255, 255, 255)),
-        ("1. Hold Power 3s to shut down", body_font, (200, 200, 200, 255)),
-        ("2. Power the phone back on", body_font, (200, 200, 200, 255)),
-        ("3. Unlock Android within 1 minute", body_font, (200, 200, 200, 255)),
-    ]
-
     y = 80
-    for text, font, color in lines:
+    for text, size_kind, color in lines:
+        font = title_font if size_kind == "title" else body_font
         if text:
             draw.text((36, y), text, font=font, fill=color)
-        y += 48 if font is title_font else 38
+        y += 48 if size_kind == "title" else 38
 
     raw = img.tobytes()
     try:
@@ -156,8 +140,36 @@ def render_fb():
 
 
 def screen_on():
+    state, signal, ip_addr = get_wifi_status()
+    lines = [
+        ("MEIZU U10 - ALPINE SERVER", "title", (100, 210, 255, 255)),
+        ("", "body", (255, 255, 255, 255)),
+        ("Android UI is blocked.", "body", (255, 180, 90, 255)),
+        ("Screen will turn off in 1 minute.", "body", (220, 220, 220, 255)),
+        ("", "body", (255, 255, 255, 255)),
+        (f"Wi-Fi status : {state}", "body", (140, 240, 140, 255)),
+        (f"Signal       : {signal}", "body", (140, 240, 140, 255)),
+        (f"IP address   : {ip_addr}", "body", (140, 240, 140, 255)),
+        ("", "body", (255, 255, 255, 255)),
+        ("To make changes (e.g. Wi-Fi):", "body", (255, 255, 255, 255)),
+        ("1. Hold Power 3s to shut down", "body", (200, 200, 200, 255)),
+        ("2. Power the phone back on", "body", (200, 200, 200, 255)),
+        ("3. Unlock Android within 1 minute", "body", (200, 200, 200, 255)),
+    ]
     write_sysfs(FB_BLANK_PATH, 0)
-    render_fb()
+    render_fb(lines)
+    write_sysfs(BACKLIGHT_PATH, BACKLIGHT_ON_LEVEL)
+
+
+def show_shutdown_screen():
+    lines = [
+        ("MEIZU U10 - ALPINE SERVER", "title", (100, 210, 255, 255)),
+        ("", "body", (255, 255, 255, 255)),
+        ("Shutting down...", "title", (255, 140, 100, 255)),
+        ("Syncing and unmounting Alpine.", "body", (220, 220, 220, 255)),
+    ]
+    write_sysfs(FB_BLANK_PATH, 0)
+    render_fb(lines)
     write_sysfs(BACKLIGHT_PATH, BACKLIGHT_ON_LEVEL)
 
 
@@ -187,8 +199,9 @@ def main():
                 backlight_off_at = None
 
             if pressed_at is not None and (now - pressed_at) >= LONG_PRESS_SEC:
+                show_shutdown_screen()
                 write_sysfs(VIBRATOR_PATH, 300)
-                time.sleep(0.35)
+                time.sleep(1.5)
                 screen_off()
                 sys.exit(EXIT_SHUTDOWN)
 

@@ -116,7 +116,7 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 Two helper scripts are prepared in `alpine-install/` (they are **not** installed into Magisk automatically):
 
 - [`alpine-install/auto-boot-charger.sh`](alpine-install/auto-boot-charger.sh): When the phone powers on into offline charger mode (`ro.bootmode=charger`), waits until battery capacity is over `3%` and reboots into Android.
-- [`alpine-install/boot-alpine.sh`](alpine-install/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and if the screen is still locked: stops Android UI (`stop`), turns off the backlight, and launches [`alpine-install/power-daemon.py`](alpine-install/power-daemon.py) (installed to `/usr/local/bin/power-daemon.py` inside Alpine; short Power press shows Wi-Fi/IP/instructions on `/dev/graphics/fb0` for 3 minutes, 3s Power hold vibrates and shuts down gracefully).
+- [`alpine-install/boot-alpine.sh`](alpine-install/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and if the screen is still locked: stops Android UI (`stop`), turns off the backlight, and launches [`alpine-install/power-daemon.py`](alpine-install/power-daemon.py) (installed to `/usr/local/bin/power-daemon.py` inside Alpine; short Power press shows Wi-Fi/IP/instructions on `/dev/graphics/fb0` for 1 minute, 3s Power hold vibrates and shuts down gracefully).
 
 To install them manually into Magisk (`service.d`), run:
 ```bash

@@ -4,3 +4,4 @@ magisk_patched*
 *.apk
 mtkclient/
 dump/
+__pycache__
