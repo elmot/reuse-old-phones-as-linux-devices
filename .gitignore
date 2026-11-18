@@ -5,3 +5,5 @@ magisk_patched*
 mtkclient/
 dump/
 __pycache__
+alpine-minirootfs-*.tar*
+alpine-minirootfs-*.tar*

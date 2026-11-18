@@ -28,16 +28,36 @@ echo ""
 echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
 read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_BOOT
 
+echo ""
+read -rp "Reboot the phone after installation? [y/N]: " DO_REBOOT
+
 echo "==> Waiting for ADB device..."
 adb wait-for-device
 
 if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
+    ALPINE_VER="3.24.4"
+    ALPINE_BRANCH="v3.24"
+    ALPINE_TGZ="$SCRIPTS_DIR/alpine-minirootfs-${ALPINE_VER}-aarch64.tar.gz"
+    ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/aarch64/alpine-minirootfs-${ALPINE_VER}-aarch64.tar.gz"
+
+    if [ ! -f "$ALPINE_TGZ" ]; then
+        echo "==> Downloading Alpine minirootfs (${ALPINE_VER})..."
+        if command -v curl >/dev/null 2>&1; then
+            curl -fL --progress-bar -o "$ALPINE_TGZ" "$ALPINE_URL"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -O "$ALPINE_TGZ" "$ALPINE_URL"
+        else
+            echo "Error: neither curl nor wget is installed." >&2
+            exit 1
+        fi
+    fi
+
     TAR_TMP="$(mktemp)"
     SETUP_TMP="$(mktemp)"
     trap 'rm -f "$TAR_TMP" "$SETUP_TMP"' EXIT
 
     echo "==> Decompressing Alpine minirootfs..."
-    gzip -dc "$SCRIPTS_DIR"/alpine-minirootfs-*.tar.gz > "$TAR_TMP"
+    gzip -dc "$ALPINE_TGZ" > "$TAR_TMP"
 
     cat > "$SETUP_TMP" <<'EOF'
 #!/system/bin/sh
@@ -207,8 +227,6 @@ if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
     adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh'"
 fi
 
-echo ""
-read -rp "Reboot the phone now? [y/N]: " DO_REBOOT
 if [[ "$DO_REBOOT" =~ ^[Yy]$ ]]; then
     echo "==> Rebooting phone..."
     adb reboot

@@ -92,7 +92,7 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
    ./install_alpine.sh
    ```
    It will prompt you for the `meizu-user` password and whether to install the optional Magisk boot scripts (`auto-boot-charger.sh` and `boot-alpine.sh`), then:
-   - Push `server-scripts/alpine-minirootfs-*.tar.gz`
+   - Download (if not cached) and push `server-scripts/alpine-minirootfs-*.tar.gz`
    - Create an Alpine filesystem sized to `free space - 2 GB` (minimum `16 GB`)
    - Mount it at `/data/local/alpine` and unpack the rootfs
    - Verify Alpine version and network (`ping 8.8.8.8`, `ping google.com`)
