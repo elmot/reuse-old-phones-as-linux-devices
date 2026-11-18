@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-read -rsp "Enter password for meizu-user: " USER_PASS
-echo
-read -rsp "Confirm password for meizu-user: " USER_PASS2
-echo
-if [[ -z "$USER_PASS" || "$USER_PASS" != "$USER_PASS2" ]]; then
-    echo "Error: Passwords are empty or do not match." >&2
-    exit 1
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPTS_DIR="$DIR/server-scripts"
+TMP="/data/local/tmp/alpine.tar"
+
+echo "WARNING: Installing a fresh Alpine Linux root will overwrite any existing Alpine filesystem and ALL data inside it will be lost."
+read -rp "Install fresh Alpine Linux root? [y/N]: " INSTALL_ROOT
+
+if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
+    read -rsp "Enter password for meizu-user: " USER_PASS
+    echo
+    read -rsp "Confirm password for meizu-user: " USER_PASS2
+    echo
+    if [[ -z "$USER_PASS" || "$USER_PASS" != "$USER_PASS2" ]]; then
+        echo "Error: Passwords are empty or do not match." >&2
+        exit 1
+    fi
+    PASS_B64="$(printf '%s' "$USER_PASS" | base64 -w0)"
 fi
-PASS_B64="$(printf '%s' "$USER_PASS" | base64 -w0)"
 
 echo ""
 echo "Auto-boot on charger: automatically boots the phone when a charger is connected and battery > 3%."
@@ -19,17 +28,18 @@ echo ""
 echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
 read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_BOOT
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPTS_DIR="$DIR/server-scripts"
-TMP="/data/local/tmp/alpine.tar"
-TAR_TMP="$(mktemp)"
-SETUP_TMP="$(mktemp)"
-trap 'rm -f "$TAR_TMP" "$SETUP_TMP"' EXIT
+echo "==> Waiting for ADB device..."
+adb wait-for-device
 
-echo "==> Decompressing Alpine minirootfs..."
-gzip -dc "$SCRIPTS_DIR"/alpine-minirootfs-*.tar.gz > "$TAR_TMP"
+if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
+    TAR_TMP="$(mktemp)"
+    SETUP_TMP="$(mktemp)"
+    trap 'rm -f "$TAR_TMP" "$SETUP_TMP"' EXIT
 
-cat > "$SETUP_TMP" <<'EOF'
+    echo "==> Decompressing Alpine minirootfs..."
+    gzip -dc "$SCRIPTS_DIR"/alpine-minirootfs-*.tar.gz > "$TAR_TMP"
+
+    cat > "$SETUP_TMP" <<'EOF'
 #!/system/bin/sh
 set -e
 PASS_B64="$1"
@@ -125,7 +135,7 @@ fi
 SH
 chmod 755 "$START"
 
-echo "==> Verifying Alpine & network, then installing OpenSSH..."
+echo "==> Verifying Alpine & network, then installing OpenSSH, sudo, and display packages..."
 "$START" /bin/sh -c '
     set -e
     echo "Alpine version: $(cat /etc/alpine-release)"
@@ -145,14 +155,13 @@ echo "==> Verifying Alpine & network, then installing OpenSSH..."
 '
 EOF
 
-echo "==> Waiting for ADB device..."
-adb wait-for-device
-echo "==> Pushing Alpine tarball, setup script, and power-daemon.py..."
-adb push "$TAR_TMP" "$TMP"
-adb push "$SETUP_TMP" /data/local/tmp/setup.sh
-adb push "$SCRIPTS_DIR/power-daemon.py" /data/local/tmp/power-daemon.py
-echo "==> Running setup on device..."
-adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
+    echo "==> Pushing Alpine tarball, setup script, and power-daemon.py..."
+    adb push "$TAR_TMP" "$TMP"
+    adb push "$SETUP_TMP" /data/local/tmp/setup.sh
+    adb push "$SCRIPTS_DIR/power-daemon.py" /data/local/tmp/power-daemon.py
+    echo "==> Running setup on device..."
+    adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
+fi
 
 if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
     echo "==> Installing auto-boot-charger.sh to /data/adb/post-fs-data.d/..."
@@ -164,4 +173,11 @@ if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
     echo "==> Installing boot-alpine.sh to /data/adb/service.d/..."
     adb push "$SCRIPTS_DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
     adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh'"
+fi
+
+echo ""
+read -rp "Reboot the phone now? [y/N]: " DO_REBOOT
+if [[ "$DO_REBOOT" =~ ^[Yy]$ ]]; then
+    echo "==> Rebooting phone..."
+    adb reboot
 fi

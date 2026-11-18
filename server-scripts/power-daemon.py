@@ -88,6 +88,44 @@ def get_wifi_status():
     return state, signal, ip_addr
 
 
+def get_system_info():
+    # Filesystem size / free
+    fs_info = "N/A"
+    try:
+        st = os.statvfs("/")
+        total_gb = (st.f_blocks * st.f_frsize) / (1024 ** 3)
+        free_gb = (st.f_bavail * st.f_frsize) / (1024 ** 3)
+        fs_info = f"{total_gb:.1f}G total / {free_gb:.1f}G free"
+    except OSError:
+        pass
+
+    # CPU load average
+    cpu_load = "N/A"
+    try:
+        with open("/proc/loadavg", "r") as f:
+            parts = f.read().split()
+            if len(parts) >= 3:
+                cpu_load = f"{parts[0]} {parts[1]} {parts[2]}"
+    except OSError:
+        pass
+
+    # CPU temperature (mtktscpu)
+    cpu_temp = "N/A"
+    for type_path in sorted(glob.glob("/sys/class/thermal/thermal_zone*/type")):
+        try:
+            with open(type_path, "r") as f:
+                if f.read().strip() == "mtktscpu":
+                    temp_path = os.path.join(os.path.dirname(type_path), "temp")
+                    with open(temp_path, "r") as tf:
+                        raw_t = int(tf.read().strip())
+                        cpu_temp = f"{raw_t / 1000.0:.1f} C"
+                    break
+        except (OSError, ValueError):
+            continue
+
+    return fs_info, cpu_load, cpu_temp
+
+
 def get_font(size):
     for p in (
         "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
@@ -141,6 +179,7 @@ def render_fb(lines):
 
 def screen_on():
     state, signal, ip_addr = get_wifi_status()
+    fs_info, cpu_load, cpu_temp = get_system_info()
     lines = [
         ("MEIZU U10 - ALPINE SERVER", "title", (100, 210, 255, 255)),
         ("", "body", (255, 255, 255, 255)),
@@ -150,6 +189,9 @@ def screen_on():
         (f"Wi-Fi status : {state}", "body", (140, 240, 140, 255)),
         (f"Signal       : {signal}", "body", (140, 240, 140, 255)),
         (f"IP address   : {ip_addr}", "body", (140, 240, 140, 255)),
+        (f"FS (/)       : {fs_info}", "body", (180, 220, 255, 255)),
+        (f"CPU load     : {cpu_load}", "body", (180, 220, 255, 255)),
+        (f"CPU temp     : {cpu_temp}", "body", (180, 220, 255, 255)),
         ("", "body", (255, 255, 255, 255)),
         ("To make changes (e.g. Wi-Fi):", "body", (255, 255, 255, 255)),
         ("1. Hold Power 3s to shut down", "body", (200, 200, 200, 255)),
