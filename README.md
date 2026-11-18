@@ -91,7 +91,7 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
    ```bash
    ./alpine-install/install_alpine.sh
    ```
-   It will prompt you for the `meizu-user` password at the start, then:
+   It will prompt you for the `meizu-user` password and whether to install the optional Magisk boot scripts (`auto-boot-charger.sh` and `boot-alpine.sh`), then:
    - Push `alpine-install/alpine-minirootfs-*.tar.gz`
    - Create an ext4 image at `/data/local/alpine.bin` sized to `free space - 2 GB` (minimum `16 GB`)
    - Mount it at `/data/local/alpine` and unpack the rootfs
@@ -116,11 +116,20 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 Two helper scripts are prepared in `alpine-install/` (they are **not** installed into Magisk automatically):
 
 - [`alpine-install/auto-boot-charger.sh`](alpine-install/auto-boot-charger.sh): When the phone powers on into offline charger mode (`ro.bootmode=charger`), waits until battery capacity is over `3%` and reboots into Android.
-- [`alpine-install/boot-alpine.sh`](alpine-install/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and stops the Android UI (`stop`) if the screen is still locked.
+- [`alpine-install/boot-alpine.sh`](alpine-install/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and if the screen is still locked: stops Android UI (`stop`), turns off the backlight, and launches [`alpine-install/power-daemon.py`](alpine-install/power-daemon.py) (installed to `/usr/local/bin/power-daemon.py` inside Alpine; short Power press shows Wi-Fi/IP/instructions on `/dev/graphics/fb0` for 3 minutes, 3s Power hold vibrates and shuts down gracefully).
 
-To install them into Magisk (e.g. `service.d`), run:
+To install them manually into Magisk (`service.d`), run:
 ```bash
 adb push alpine-install/auto-boot-charger.sh /data/local/tmp/
 adb push alpine-install/boot-alpine.sh /data/local/tmp/
 adb shell "su -mm -c 'mv /data/local/tmp/auto-boot-charger.sh /data/local/tmp/boot-alpine.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/auto-boot-charger.sh /data/adb/service.d/boot-alpine.sh'"
+```
+
+---
+
+## 6. Uninstalling
+
+To stop Alpine, unmount everything, and remove all installed scripts and `/data/local/alpine.bin`:
+```bash
+./alpine-install/uninstall_alpine.sh
 ```

@@ -11,6 +11,14 @@ if [[ -z "$USER_PASS" || "$USER_PASS" != "$USER_PASS2" ]]; then
 fi
 PASS_B64="$(printf '%s' "$USER_PASS" | base64 -w0)"
 
+echo ""
+echo "Auto-boot on charger: automatically boots the phone when a charger is connected and battery > 3%."
+read -rp "Install auto-boot-charger.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_CHARGER
+
+echo ""
+echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
+read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_BOOT
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="/data/local/tmp/alpine.tar"
 TAR_TMP="$(mktemp)"
@@ -70,6 +78,10 @@ grep -q " $MNT " /proc/mounts || { echo "Failed to mount $IMG" >&2; exit 1; }
 echo "==> Unpacking Alpine rootfs into $MNT..."
 tar -xf "$TMP" -C "$MNT"
 rm -f "$TMP"
+if [ -f /data/local/tmp/power-daemon.py ]; then
+    mv /data/local/tmp/power-daemon.py "$MNT/usr/local/bin/power-daemon.py"
+    chmod 755 "$MNT/usr/local/bin/power-daemon.py"
+fi
 
 echo "==> Configuring DNS (/etc/resolv.conf)..."
 echo "nameserver 8.8.8.8" > "$MNT/etc/resolv.conf"
@@ -119,7 +131,7 @@ echo "==> Verifying Alpine & network, then installing OpenSSH..."
     ping -c 3 8.8.8.8
     ping -c 3 google.com
 
-    apk add --no-cache openssh sudo
+    apk add --no-cache openssh sudo python3 py3-pillow font-dejavu
     ssh-keygen -A
     adduser -D meizu-user
     echo "meizu-user:$(printf "%s" "'"$PASS_B64"'" | base64 -d)" | chpasswd
@@ -134,8 +146,21 @@ EOF
 
 echo "==> Waiting for ADB device..."
 adb wait-for-device
-echo "==> Pushing Alpine tarball and setup script..."
+echo "==> Pushing Alpine tarball, setup script, and power-daemon.py..."
 adb push "$TAR_TMP" "$TMP"
 adb push "$SETUP_TMP" /data/local/tmp/setup.sh
+adb push "$DIR/power-daemon.py" /data/local/tmp/power-daemon.py
 echo "==> Running setup on device..."
 adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
+
+if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
+    echo "==> Installing auto-boot-charger.sh to /data/adb/service.d/..."
+    adb push "$DIR/auto-boot-charger.sh" /data/local/tmp/auto-boot-charger.sh
+    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/auto-boot-charger.sh /data/adb/service.d/auto-boot-charger.sh && chmod 755 /data/adb/service.d/auto-boot-charger.sh'"
+fi
+
+if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
+    echo "==> Installing boot-alpine.sh to /data/adb/service.d/..."
+    adb push "$DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
+    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh'"
+fi

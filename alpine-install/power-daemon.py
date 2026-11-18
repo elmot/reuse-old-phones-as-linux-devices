@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Power-button daemon for headless Alpine on Meizu U10 (after zygote stop).
+
+- Short press (< 3s): render status to /dev/graphics/fb0 and turn backlight on for 3 minutes.
+- Long press (>= 3s): vibrate and exit with code 42 so the host script shuts down gracefully.
+"""
+
+import fcntl
+import glob
+import os
+import select
+import socket
+import struct
+import sys
+import time
+from PIL import Image, ImageDraw, ImageFont
+
+BACKLIGHT_PATH = "/sys/class/leds/lcd-backlight/brightness"
+FB_BLANK_PATH = "/sys/class/graphics/fb0/blank"
+FB_PAN_PATH = "/sys/class/graphics/fb0/pan"
+VIBRATOR_PATH = "/sys/class/timed_output/vibrator/enable"
+FB_PATH = "/dev/graphics/fb0"
+FB_SIZE_PATH = "/sys/class/graphics/fb0/virtual_size"
+FB_STRIDE_PATH = "/sys/class/graphics/fb0/stride"
+
+EV_KEY = 1
+KEY_POWER = 116
+INPUT_EVENT_FMT = "llHHI"
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
+
+SCREEN_TIMEOUT_SEC = 180
+LONG_PRESS_SEC = 3.0
+BACKLIGHT_ON_LEVEL = 160
+EXIT_SHUTDOWN = 42
+
+
+def write_sysfs(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(str(value))
+    except OSError:
+        pass
+
+
+def find_power_input():
+    for name_path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            with open(name_path, "r") as f:
+                if f.read().strip() == "mtk-kpd":
+                    ev_name = name_path.split("/")[4]
+                    return f"/dev/input/{ev_name}"
+        except OSError:
+            continue
+    return "/dev/input/event1"
+
+
+def get_wifi_status():
+    state = "DOWN"
+    try:
+        with open("/sys/class/net/wlan0/operstate", "r") as f:
+            state = f.read().strip().upper()
+    except OSError:
+        pass
+
+    signal = "N/A"
+    try:
+        with open("/proc/net/wireless", "r") as f:
+            for line in f:
+                if "wlan0:" in line:
+                    parts = line.split()
+                    if len(parts) >= 4:
+                        signal = f"{parts[3].rstrip('.')} dBm"
+                    break
+    except OSError:
+        pass
+
+    ip_addr = "N/A"
+    try:
+        # Read IPv4 from SIOCGIFADDR ioctl (0x8915) without spawning subprocesses
+        import fcntl
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        res = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", b"wlan0"))
+        ip_addr = socket.inet_ntoa(res[20:24])
+        s.close()
+    except OSError:
+        pass
+
+    return state, signal, ip_addr
+
+
+def get_font(size):
+    for p in (
+        "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/ttf-dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    ):
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def render_fb():
+    try:
+        with open(FB_SIZE_PATH, "r") as f:
+            vw, vh = [int(x) for x in f.read().strip().split(",")]
+        with open(FB_STRIDE_PATH, "r") as f:
+            stride = int(f.read().strip())
+    except OSError:
+        vw, vh, stride = 736, 3840, 2944
+
+    # Single frame height (triple-buffered fb0 has 3 frames vertically)
+    fh = vh // 3 if vh >= 2560 else vh
+    fw = stride // 4
+
+    img = Image.new("RGBA", (fw, fh), (12, 16, 24, 255))
+    draw = ImageDraw.Draw(img)
+    title_font = get_font(34)
+    body_font = get_font(24)
+
+    state, signal, ip_addr = get_wifi_status()
+    lines = [
+        ("MEIZU U10 - ALPINE SERVER", title_font, (100, 210, 255, 255)),
+        ("", body_font, (255, 255, 255, 255)),
+        ("Android UI is blocked.", body_font, (255, 180, 90, 255)),
+        ("Screen will turn off in 3 minutes.", body_font, (220, 220, 220, 255)),
+        ("", body_font, (255, 255, 255, 255)),
+        (f"Wi-Fi status : {state}", body_font, (140, 240, 140, 255)),
+        (f"Signal       : {signal}", body_font, (140, 240, 140, 255)),
+        (f"IP address   : {ip_addr}", body_font, (140, 240, 140, 255)),
+        ("", body_font, (255, 255, 255, 255)),
+        ("To make changes (e.g. Wi-Fi):", body_font, (255, 255, 255, 255)),
+        ("1. Hold Power 3s to shut down", body_font, (200, 200, 200, 255)),
+        ("2. Power the phone back on", body_font, (200, 200, 200, 255)),
+        ("3. Unlock Android within 1 minute", body_font, (200, 200, 200, 255)),
+    ]
+
+    y = 80
+    for text, font, color in lines:
+        if text:
+            draw.text((36, y), text, font=font, fill=color)
+        y += 48 if font is title_font else 38
+
+    raw = img.tobytes()
+    try:
+        with open(FB_PATH, "r+b", buffering=0) as fb:
+            v = bytearray(fcntl.ioctl(fb, 0x4600, bytes(160)))
+            struct.pack_into("I", v, 20, 0)  # yoffset = 0
+            fb.seek(0)
+            fb.write(raw)
+            fcntl.ioctl(fb, 0x4606, v)  # FBIOPAN_DISPLAY
+    except OSError:
+        pass
+
+
+def screen_on():
+    write_sysfs(FB_BLANK_PATH, 0)
+    render_fb()
+    write_sysfs(BACKLIGHT_PATH, BACKLIGHT_ON_LEVEL)
+
+
+def screen_off():
+    write_sysfs(BACKLIGHT_PATH, 0)
+    write_sysfs(FB_BLANK_PATH, 4)
+
+
+def main():
+    screen_off()
+    dev_path = find_power_input()
+
+    try:
+        fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as e:
+        print(f"Failed to open {dev_path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    pressed_at = None
+    backlight_off_at = None
+
+    try:
+        while True:
+            now = time.monotonic()
+            if backlight_off_at is not None and now >= backlight_off_at:
+                screen_off()
+                backlight_off_at = None
+
+            if pressed_at is not None and (now - pressed_at) >= LONG_PRESS_SEC:
+                write_sysfs(VIBRATOR_PATH, 300)
+                time.sleep(0.35)
+                screen_off()
+                sys.exit(EXIT_SHUTDOWN)
+
+            timeout = 0.1 if (pressed_at is not None or backlight_off_at is not None) else 5.0
+            r, _, _ = select.select([fd], [], [], timeout)
+            if not r:
+                continue
+
+            while True:
+                try:
+                    data = os.read(fd, INPUT_EVENT_SIZE)
+                except BlockingIOError:
+                    break
+                if len(data) < INPUT_EVENT_SIZE:
+                    break
+                _, _, ev_type, code, value = struct.unpack(INPUT_EVENT_FMT, data)
+                if ev_type == EV_KEY and code == KEY_POWER:
+                    if value == 1:
+                        pressed_at = time.monotonic()
+                    elif value == 0 and pressed_at is not None:
+                        held = time.monotonic() - pressed_at
+                        pressed_at = None
+                        if held < LONG_PRESS_SEC:
+                            screen_on()
+                            backlight_off_at = time.monotonic() + SCREEN_TIMEOUT_SEC
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    main()
