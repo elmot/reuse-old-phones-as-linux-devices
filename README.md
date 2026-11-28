@@ -1,6 +1,6 @@
-# Meizu U10 Root, CA Certificates & Alpine Linux Setup
+# Android Headless Alpine Linux Server Setup (Meizu U10 & Asus ZenFone 4)
 
-> **Intended Use:** This setup turns the Meizu U10 into a headless Wi-Fi home server (e.g., hosting websites, running home automation). It is not intended to use cellular networking, Bluetooth, audio, or other phone peripherals.
+> **Intended Use:** Turns a rooted Android phone into a headless Wi-Fi / USB-RNDIS home server running Alpine Linux (`aarch64`, `x86`, `armhf`, `x86_64`). Verified on **Meizu U10** (Android 6.0, `aarch64`, Magisk) and **Asus ZenFone 4 `ASUS_T00I`** (Android 5.0, `x86`, SuperSU). It is not intended to use cellular networking, Bluetooth, audio, or other phone peripherals.
 
 ## Requirements
 
@@ -86,19 +86,17 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 
 ---
 
-## 4. Installing Alpine Linux (16+ GB ext4 Chroot + OpenSSH)
+## 4. Installing Alpine Linux (Unified — Meizu U10, Asus T00I, etc.)
 
-1. Connect the rooted phone via USB with ADB debugging enabled and run:
+1. Connect any rooted phone (Magisk or SuperSU) via USB with ADB debugging enabled and Wi-Fi connected, then run:
    ```bash
    ./install_alpine.sh
    ```
-   It will prompt you for the `meizu-user` password and whether to install the optional Magisk boot scripts (`auto-boot-charger.sh` and `boot-alpine.sh`), then:
-   - Download (if not cached) and push `server-scripts/alpine-minirootfs-*.tar.gz`
-   - Create an Alpine filesystem sized to `free space - 2 GB` (minimum `16 GB`)
-   - Mount it at `/data/local/alpine` and unpack the rootfs
-   - Verify Alpine version and network (`ping 8.8.8.8`, `ping google.com`)
-   - Install `openssh` and `sudo`, generate SSH host keys, and create `meizu-user` (in `wheel` group, able to run `sudo` / `sudo su`) with the password you entered
-   - Write `/data/local/start-alpine.sh` and start `sshd`
+   It auto-detects CPU architecture (`aarch64` / `x86` / `armhf` / `x86_64`), root manager (Magisk or SuperSU), and whether a BusyBox helper is needed on older Android, then:
+   - Downloads (if not cached) `server-scripts/alpine-minirootfs-<ver>-<arch>.tar.gz`
+   - Creates an ext4 image sized from `/data` free space, mounts it at `/data/local/alpine`, and unpacks Alpine
+   - Installs `openssh`, `sudo`, `dnsmasq`, `python3`, `py3-pillow`, and `font-dejavu`, creates your user (default `alpine-user`, in `wheel`), and starts `sshd`
+   - Optionally installs the boot scripts (`/data/adb/service.d/` on Magisk, `/system/su.d/` on SuperSU)
 
 2. **Start Alpine chroot** (automatically elevates with `su -mm` and starts `sshd`):
    ```bash
@@ -107,16 +105,16 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 
 3. **SSH into the phone**:
    ```bash
-   ssh meizu-user@<phone-ip>
+   ssh alpine-user@<phone-ip>
    ```
 
 ---
 
-## 5. Optional Boot Automation Scripts (Magisk)
+## 5. Optional Boot Automation Scripts (Magisk / SuperSU)
 
 Helper scripts in `server-scripts/` (only installed if confirmed during `./install_alpine.sh`):
 
-- [`server-scripts/auto-boot-charger.sh`](server-scripts/auto-boot-charger.sh): Boots the phone if a charder is connected and battery > `3%`.
+- [`server-scripts/auto-boot-charger.sh`](server-scripts/auto-boot-charger.sh): *(Magisk only)* Boots the phone if a charger is connected and battery > `3%`.
 - [`server-scripts/boot-alpine.sh`](server-scripts/boot-alpine.sh): Starts Alpine (`sshd`) on boot; if the screen is still locked after 1 minute, stops Android UI, enables USB RNDIS networking (DHCP), and launches two daemons:
   - [`server-scripts/net-watch.sh`](server-scripts/net-watch.sh): Watches connected networks (syncs DNS and handles USB gadget network DHCP on plug/unplug).
   - [`server-scripts/power-and-status-daemon.py`](server-scripts/power-and-status-daemon.py): Shows status on short Power press (1 min) and shuts down gracefully on 3s Power hold.

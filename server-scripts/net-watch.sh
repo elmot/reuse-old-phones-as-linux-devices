@@ -4,12 +4,22 @@
 # - Watches USB RNDIS link state (rndis0) and signals udhcpc on plug/unplug so DHCP leases
 #   are released on disconnect and renewed immediately on reconnect.
 
+BB=""
+if [ -x /data/local/bin/busybox ]; then
+    for ld in /data/local/bin/ld-musl-*.so.1; do
+        if [ -x "$ld" ]; then
+            BB="$ld /data/local/bin/busybox"
+            break
+        fi
+    done
+fi
+
 LOG="/data/local/tmp/boot-alpine.log"
 PIDFILE="/data/local/tmp/net-watch.pid"
 UDHCPC_PIDFILE="/data/local/alpine/run/udhcpc-rndis0.pid"
 
 log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [net-watch] $*" >> "$LOG" 2>/dev/null || true
+    echo "$($BB date '+%Y-%m-%d %H:%M:%S') [net-watch] $*" >> "$LOG" 2>/dev/null || true
 }
 
 # Stop any previous instance
@@ -20,7 +30,7 @@ fi
 echo $$ > "$PIDFILE"
 
 cleanup() {
-    pkill -f "ip monitor addr link" 2>/dev/null || true
+    $BB pkill -f "ip monitor addr link" 2>/dev/null || true
     rm -f "$PIDFILE"
     exit 0
 }
@@ -41,9 +51,9 @@ sync_dns() {
     else
         TARGET="/data/local/alpine/etc/resolv.conf"
     fi
-    NEW="$(printf '%b' "$DNS_OUT")"
+    NEW="$($BB printf '%b' "$DNS_OUT")"
     if [ "$(cat "$TARGET" 2>/dev/null)" != "$NEW" ]; then
-        printf '%s\n' "$NEW" > "${TARGET}.tmp" && mv "${TARGET}.tmp" "$TARGET"
+        $BB printf '%s\n' "$NEW" > "${TARGET}.tmp" && mv "${TARGET}.tmp" "$TARGET"
     fi
 }
 

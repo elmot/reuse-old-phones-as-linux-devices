@@ -8,23 +8,35 @@ TMP="/data/local/tmp/alpine.tar"
 echo "==> Waiting for ADB device..."
 adb wait-for-device
 
-echo "==> Checking device model and root access..."
-DEVICE_INFO="$(adb shell "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model; getprop ro.build.display.id; getprop ro.build.fingerprint" | tr -d '\r')"
-if ! grep -iqE 'meizu|flyme' <<< "$DEVICE_INFO"; then
-    echo "WARNING: Connected device does not appear to be a Meizu/Flyme phone:" >&2
-    echo "$DEVICE_INFO" >&2
-    read -rp "Continue anyway? [y/N]: " CONTINUE_NON_MEIZU
-    if [[ ! "$CONTINUE_NON_MEIZU" =~ ^[Yy]$ ]]; then
-        echo "Aborted." >&2
+echo "==> Detecting device, architecture, and root access..."
+MANUFACTURER="$(adb shell "getprop ro.product.manufacturer" | tr -d '\r\n')"
+MODEL="$(adb shell "getprop ro.product.model" | tr -d '\r\n')"
+ABI="$(adb shell "getprop ro.product.cpu.abi" | tr -d '\r\n')"
+ANDROID_VER="$(adb shell "getprop ro.build.version.release" | tr -d '\r\n')"
+
+case "$ABI" in
+    arm64-v8a)   ALPINE_ARCH="aarch64" ;;
+    armeabi-v7a) ALPINE_ARCH="armhf" ;;
+    x86)         ALPINE_ARCH="x86" ;;
+    x86_64)      ALPINE_ARCH="x86_64" ;;
+    *)
+        echo "Error: Unsupported CPU ABI '$ABI'." >&2
         exit 1
-    fi
-fi
+        ;;
+esac
 
 if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
     echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
-    echo "Please root the phone with Magisk and grant ADB shell root access first." >&2
+    echo "Please root the phone (Magisk or SuperSU) and grant ADB shell root access first." >&2
     exit 1
 fi
+
+ROOT_MGR="$(adb shell "su -mm -c '[ -d /data/adb ] && echo MAGISK || { [ -x /system/xbin/daemonsu ] && echo SUPERSU || echo UNKNOWN; }'" | tr -d '\r\n')"
+NEED_BB="$(adb shell "[ -x /system/bin/tar ] && [ -x /system/bin/losetup ] && [ -x /system/bin/chroot ] && echo 0 || echo 1" | tr -d '\r\n')"
+
+echo "    Device       : ${MANUFACTURER} ${MODEL} (Android ${ANDROID_VER}, ABI ${ABI} -> Alpine ${ALPINE_ARCH})"
+echo "    Root manager : ${ROOT_MGR}"
+echo "    BusyBox help : $([ "$NEED_BB" = "1" ] && echo "will install to /data/local/bin" || echo "not needed")"
 
 echo "==> Checking internet connectivity on device..."
 if ! adb shell "ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 && echo NET_OK" | grep -q "NET_OK"; then
@@ -38,9 +50,11 @@ echo "WARNING: Installing a fresh Alpine Linux root will overwrite any existing 
 read -rp "Install fresh Alpine Linux root? [y/N]: " INSTALL_ROOT
 
 if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
-    read -rsp "Enter password for meizu-user: " USER_PASS
+    read -rp "Username for Alpine [alpine-user]: " ALPINE_USER
+    ALPINE_USER="${ALPINE_USER:-alpine-user}"
+    read -rsp "Enter password for ${ALPINE_USER}: " USER_PASS
     echo
-    read -rsp "Confirm password for meizu-user: " USER_PASS2
+    read -rsp "Confirm password for ${ALPINE_USER}: " USER_PASS2
     echo
     if [[ -z "$USER_PASS" || "$USER_PASS" != "$USER_PASS2" ]]; then
         echo "Error: Passwords are empty or do not match." >&2
@@ -49,86 +63,125 @@ if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
     PASS_B64="$(printf '%s' "$USER_PASS" | base64 -w0)"
 fi
 
-echo ""
-echo "Auto-boot on charger: automatically boots the phone when a charger is connected and battery > 3%."
-read -rp "Install auto-boot-charger.sh to Magisk (/data/adb/post-fs-data.d/)? [y/N]: " INSTALL_CHARGER
+INSTALL_CHARGER="n"
+if [ "$ROOT_MGR" = "MAGISK" ]; then
+    echo ""
+    echo "Auto-boot on charger: automatically boots the phone when a charger is connected and battery > 3%."
+    read -rp "Install auto-boot-charger.sh to Magisk (/data/adb/post-fs-data.d/)? [y/N]: " INSTALL_CHARGER
+fi
 
-echo ""
-echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
-read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INSTALL_BOOT
+INSTALL_BOOT="n"
+if [ "$ROOT_MGR" = "MAGISK" ] || [ "$ROOT_MGR" = "SUPERSU" ]; then
+    BOOT_TARGET="$([ "$ROOT_MGR" = "MAGISK" ] && echo "/data/adb/service.d/" || echo "/system/su.d/")"
+    echo ""
+    echo "Boot Alpine script: starts Alpine Linux and stops Android 1 minute later (unless unlocked)."
+    read -rp "Install boot-alpine.sh (${BOOT_TARGET}) and net-watch.sh? [y/N]: " INSTALL_BOOT
+fi
 
 echo ""
 read -rp "Reboot the phone after installation? [y/N]: " DO_REBOOT
 
 if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
-
     ALPINE_VER="3.24.4"
     ALPINE_BRANCH="v3.24"
-    ALPINE_TGZ="$SCRIPTS_DIR/alpine-minirootfs-${ALPINE_VER}-aarch64.tar.gz"
-    ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/aarch64/alpine-minirootfs-${ALPINE_VER}-aarch64.tar.gz"
+    ALPINE_TGZ="$SCRIPTS_DIR/alpine-minirootfs-${ALPINE_VER}-${ALPINE_ARCH}.tar.gz"
+    ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/alpine-minirootfs-${ALPINE_VER}-${ALPINE_ARCH}.tar.gz"
 
     if [ ! -f "$ALPINE_TGZ" ]; then
-        echo "==> Downloading Alpine minirootfs (${ALPINE_VER})..."
+        echo "==> Downloading Alpine minirootfs (${ALPINE_VER} ${ALPINE_ARCH})..."
+        TMP_TGZ="$(mktemp)"
         if command -v curl >/dev/null 2>&1; then
-            curl -fL --progress-bar -o "$ALPINE_TGZ" "$ALPINE_URL"
+            curl -fL --progress-bar -o "$TMP_TGZ" "$ALPINE_URL"
         elif command -v wget >/dev/null 2>&1; then
-            wget -O "$ALPINE_TGZ" "$ALPINE_URL"
+            wget -O "$TMP_TGZ" "$ALPINE_URL"
         else
+            rm -f "$TMP_TGZ"
             echo "Error: neither curl nor wget is installed." >&2
             exit 1
         fi
+        mv "$TMP_TGZ" "$ALPINE_TGZ"
     fi
 
     TAR_TMP="$(mktemp)"
     SETUP_TMP="$(mktemp)"
-    trap 'rm -f "$TAR_TMP" "$SETUP_TMP"' EXIT
+    BB_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TAR_TMP" "$SETUP_TMP" "$BB_DIR"' EXIT
 
     echo "==> Decompressing Alpine minirootfs..."
     gzip -dc "$ALPINE_TGZ" > "$TAR_TMP"
 
+    if [ "$NEED_BB" = "1" ]; then
+        echo "==> Extracting BusyBox helper for older Android..."
+        LD_PATH="$(tar -tf "$TAR_TMP" | grep -E '^\.?/?lib/ld-musl-.*\.so\.1$' | head -n 1)"
+        BB_PATH="$(tar -tf "$TAR_TMP" | grep -E '^\.?/?bin/busybox$' | head -n 1)"
+        tar -xf "$TAR_TMP" -C "$BB_DIR" "$BB_PATH" "$LD_PATH"
+        BB_LOCAL="$BB_DIR/${BB_PATH#./}"
+        LD_LOCAL="$BB_DIR/${LD_PATH#./}"
+        LD_NAME="$(basename "$LD_LOCAL")"
+    fi
+
     cat > "$SETUP_TMP" <<'EOF'
 #!/system/bin/sh
 set -e
-PASS_B64="$1"
+ALPINE_USER="$1"
+PASS_B64="$2"
 IMG="/data/local/alpine.bin"
 MNT="/data/local/alpine"
 TMP="/data/local/tmp/alpine.tar"
 START="/data/local/start-alpine.sh"
 
+BB=""
+if [ -x /data/local/bin/busybox ]; then
+    for ld in /data/local/bin/ld-musl-*.so.1; do
+        if [ -x "$ld" ]; then
+            BB="$ld /data/local/bin/busybox"
+            break
+        fi
+    done
+fi
+
 echo "==> Stopping existing daemons and unmounting previous mounts (if any)..."
-pkill -x sshd 2>/dev/null || true
-pkill -x dnsmasq 2>/dev/null || true
-pkill -x udhcpc 2>/dev/null || true
+$BB pkill -x sshd 2>/dev/null || true
+$BB pkill -x dnsmasq 2>/dev/null || true
+$BB pkill -x udhcpc 2>/dev/null || true
 sleep 1
 for try in 1 2 3 4 5; do
     grep -q " $MNT" /proc/mounts || break
     for sub in "$MNT/dev/pts" "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/tmp" "$MNT"; do
-        grep -q " $sub " /proc/mounts && { umount "$sub" 2>/dev/null || umount -l "$sub" 2>/dev/null || true; }
+        grep -q " $sub " /proc/mounts && { umount "$sub" 2>/dev/null || $BB umount -l "$sub" 2>/dev/null || true; }
     done
     sleep 1
 done
 for i in 0 1 2 3 4 5 6 7; do
     DEV="/dev/block/loop$i"
-    losetup "$DEV" 2>/dev/null | grep -q "alpine.bin" && losetup -d "$DEV" || true
+    $BB losetup "$DEV" 2>/dev/null | grep -q "alpine.bin" && $BB losetup -d "$DEV" || true
 done
 rm -f /data/media/0/alpine.bin "$IMG"
 
 echo "==> Calculating image size from /data free space..."
-BLK_SIZE=$(stat -f /data | sed -n 's/^Block Size: \([0-9]*\).*/\1/p')
-AVAIL_BLKS=$(stat -f /data | sed -n 's/.*Available: \([0-9]*\).*/\1/p')
-AVAIL_MB=$((AVAIL_BLKS / 1024 * BLK_SIZE / 1024))
-SIZE_MB=$((AVAIL_MB - 2048))
-[ "$SIZE_MB" -lt 16384 ] && SIZE_MB=16384
+if [ -n "$BB" ]; then
+    AVAIL_MB="$($BB df -Pm /data | $BB awk 'NR==2 {print $4}')"
+else
+    BLK_SIZE=$(stat -f /data | sed -n 's/^Block Size: \([0-9]*\).*/\1/p')
+    AVAIL_BLKS=$(stat -f /data | sed -n 's/.*Available: \([0-9]*\).*/\1/p')
+    AVAIL_MB=$((AVAIL_BLKS / 1024 * BLK_SIZE / 1024))
+fi
+if [ "$AVAIL_MB" -gt 4096 ]; then
+    SIZE_MB=$((AVAIL_MB - 2048))
+else
+    SIZE_MB=$((AVAIL_MB - 512))
+fi
+[ "$SIZE_MB" -lt 1024 ] && SIZE_MB=1024
 echo "==> Creating ext4 image $IMG (${SIZE_MB}M, available ${AVAIL_MB}M)..."
 
-make_ext4fs -l "${SIZE_MB}M" "$IMG"
+/system/bin/make_ext4fs -l "${SIZE_MB}M" "$IMG"
 
 echo "==> Mounting $IMG at $MNT..."
 mkdir -p "$MNT"
 for i in 0 1 2 3 4 5 6 7; do
     DEV="/dev/block/loop$i"
-    if ! losetup "$DEV" >/dev/null 2>&1; then
-        losetup "$DEV" "$IMG"
+    if ! $BB losetup "$DEV" >/dev/null 2>&1; then
+        $BB losetup "$DEV" "$IMG"
         mount -t ext4 -o rw,suid,dev,exec "$DEV" "$MNT"
         break
     fi
@@ -136,15 +189,16 @@ done
 grep -q " $MNT " /proc/mounts || { echo "Failed to mount $IMG" >&2; exit 1; }
 
 echo "==> Unpacking Alpine rootfs into $MNT..."
-tar -xf "$TMP" -C "$MNT"
+$BB tar -xf "$TMP" -C "$MNT"
 rm -f "$TMP"
 if [ -f /data/local/tmp/power-and-status-daemon.py ]; then
+    mkdir -p "$MNT/usr/local/bin"
     mv /data/local/tmp/power-and-status-daemon.py "$MNT/usr/local/bin/power-and-status-daemon.py"
     chmod 755 "$MNT/usr/local/bin/power-and-status-daemon.py"
 fi
 
 echo "==> Configuring DNS (/etc/resolv.conf & /etc/udhcpc/udhcpc.conf)..."
-printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$MNT/etc/resolv.conf"
+$BB printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$MNT/etc/resolv.conf"
 mkdir -p "$MNT/etc/udhcpc"
 echo 'NO_DNS="rndis0"' > "$MNT/etc/udhcpc/udhcpc.conf"
 
@@ -152,18 +206,28 @@ echo "==> Writing start script $START..."
 cat > "$START" <<'SH'
 #!/system/bin/sh
 set -e
-if [ "$(id -u)" -ne 0 ]; then
-    exec su -mm -c "$0 $*"
-fi
+case "$(id)" in
+    "uid=0("*) ;;
+    *) exec su -mm -c "$0 $*" ;;
+esac
 
 IMG="/data/local/alpine.bin"
 MNT="/data/local/alpine"
+BB=""
+if [ -x /data/local/bin/busybox ]; then
+    for ld in /data/local/bin/ld-musl-*.so.1; do
+        if [ -x "$ld" ]; then
+            BB="$ld /data/local/bin/busybox"
+            break
+        fi
+    done
+fi
 
 if ! grep -q " $MNT " /proc/mounts; then
     for i in 0 1 2 3 4 5 6 7; do
         DEV="/dev/block/loop$i"
-        if ! losetup "$DEV" >/dev/null 2>&1; then
-            losetup "$DEV" "$IMG"
+        if ! $BB losetup "$DEV" >/dev/null 2>&1; then
+            $BB losetup "$DEV" "$IMG"
             mount -t ext4 -o rw,suid,dev,exec "$DEV" "$MNT"
             break
         fi
@@ -190,18 +254,18 @@ if [ -x "$MNT/usr/sbin/dnsmasq" ]; then
 else
     DNS_TARGET="$MNT/etc/resolv.conf"
 fi
-NEW_DNS="$(printf '%b' "$DNS_OUT")"
+NEW_DNS="$($BB printf '%b' "$DNS_OUT")"
 if [ "$(cat "$DNS_TARGET" 2>/dev/null)" != "$NEW_DNS" ]; then
-    printf '%s\n' "$NEW_DNS" > "${DNS_TARGET}.tmp" && mv "${DNS_TARGET}.tmp" "$DNS_TARGET"
+    $BB printf '%s\n' "$NEW_DNS" > "${DNS_TARGET}.tmp" && mv "${DNS_TARGET}.tmp" "$DNS_TARGET"
 fi
 
-chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/dnsmasq ] && { pidof dnsmasq >/dev/null || /usr/sbin/dnsmasq; } || true'
-chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/sshd ] && { pgrep -x sshd >/dev/null || /usr/sbin/sshd; } || true'
+$BB chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/dnsmasq ] && { pidof dnsmasq >/dev/null || /usr/sbin/dnsmasq; } || true'
+$BB chroot "$MNT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '[ -x /usr/sbin/sshd ] && { pgrep -x sshd >/dev/null || /usr/sbin/sshd; } || true'
 
 if [ "$#" -gt 0 ]; then
-    exec chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
+    exec $BB chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
 else
-    exec chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -l
+    exec $BB chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -l
 fi
 SH
 chmod 755 "$START"
@@ -215,13 +279,13 @@ echo "==> Verifying Alpine & network, then installing OpenSSH, sudo, and display
 
     apk add --no-cache openssh sudo dnsmasq python3 py3-pillow font-dejavu
     ssh-keygen -A
-    adduser -D meizu-user
-    echo "meizu-user:$(printf "%s" "'"$PASS_B64"'" | base64 -d)" | chpasswd
-    addgroup meizu-user wheel
+    adduser -D "'"$ALPINE_USER"'"
+    echo "'"$ALPINE_USER"':$(printf "%s" "'"$PASS_B64"'" | base64 -d)" | chpasswd
+    addgroup "'"$ALPINE_USER"'" wheel
     addgroup -g 3003 aid_inet
     addgroup -g 3004 aid_net_raw
-    addgroup meizu-user aid_inet
-    addgroup meizu-user aid_net_raw
+    addgroup "'"$ALPINE_USER"'" aid_inet
+    addgroup "'"$ALPINE_USER"'" aid_net_raw
     printf "listen-address=127.0.0.1\nbind-interfaces\ngroup=aid_inet\nresolv-file=/run/upstream-resolv.conf\n" > /etc/dnsmasq.conf
     cp /etc/resolv.conf /run/upstream-resolv.conf
     pidof dnsmasq >/dev/null || /usr/sbin/dnsmasq
@@ -238,8 +302,13 @@ EOF
     adb push "$TAR_TMP" "$TMP"
     adb push "$SETUP_TMP" /data/local/tmp/setup.sh
     adb push "$SCRIPTS_DIR/power-and-status-daemon.py" /data/local/tmp/power-and-status-daemon.py
+    if [ "$NEED_BB" = "1" ]; then
+        adb push "$BB_LOCAL" /data/local/tmp/busybox
+        adb push "$LD_LOCAL" "/data/local/tmp/${LD_NAME}"
+        adb shell "su -mm -c 'mkdir -p /data/local/bin && mv /data/local/tmp/busybox /data/local/bin/busybox && mv /data/local/tmp/${LD_NAME} /data/local/bin/${LD_NAME} && chmod 755 /data/local/bin/busybox /data/local/bin/${LD_NAME}'"
+    fi
     echo "==> Running setup on device..."
-    adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
+    adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$ALPINE_USER\" \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
 fi
 
 if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
@@ -252,7 +321,11 @@ if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
     echo "==> Installing boot-alpine.sh and net-watch.sh..."
     adb push "$SCRIPTS_DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
     adb push "$SCRIPTS_DIR/net-watch.sh" /data/local/tmp/net-watch.sh
-    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh && mv /data/local/tmp/net-watch.sh /data/local/net-watch.sh && chmod 755 /data/local/net-watch.sh'"
+    if [ "$ROOT_MGR" = "MAGISK" ]; then
+        adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh && mv /data/local/tmp/net-watch.sh /data/local/net-watch.sh && chmod 755 /data/local/net-watch.sh'"
+    else
+        adb shell "su -mm -c 'mount -o rw,remount /system && mkdir -p /system/su.d && mv /data/local/tmp/boot-alpine.sh /system/su.d/boot-alpine.sh && chown 0:0 /system/su.d/boot-alpine.sh && chmod 700 /system/su.d/boot-alpine.sh && mount -o ro,remount /system && mv /data/local/tmp/net-watch.sh /data/local/net-watch.sh && chmod 755 /data/local/net-watch.sh'"
+    fi
 fi
 
 if [[ "$DO_REBOOT" =~ ^[Yy]$ ]]; then
