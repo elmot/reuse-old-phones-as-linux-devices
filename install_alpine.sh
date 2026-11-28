@@ -5,6 +5,35 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$DIR/server-scripts"
 TMP="/data/local/tmp/alpine.tar"
 
+echo "==> Waiting for ADB device..."
+adb wait-for-device
+
+echo "==> Checking device model and root access..."
+DEVICE_INFO="$(adb shell "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model; getprop ro.build.display.id; getprop ro.build.fingerprint" | tr -d '\r')"
+if ! grep -iqE 'meizu|flyme' <<< "$DEVICE_INFO"; then
+    echo "WARNING: Connected device does not appear to be a Meizu/Flyme phone:" >&2
+    echo "$DEVICE_INFO" >&2
+    read -rp "Continue anyway? [y/N]: " CONTINUE_NON_MEIZU
+    if [[ ! "$CONTINUE_NON_MEIZU" =~ ^[Yy]$ ]]; then
+        echo "Aborted." >&2
+        exit 1
+    fi
+fi
+
+if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
+    echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
+    echo "Please root the phone with Magisk and grant ADB shell root access first." >&2
+    exit 1
+fi
+
+echo "==> Checking internet connectivity on device..."
+if ! adb shell "ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 && echo NET_OK" | grep -q "NET_OK"; then
+    echo "Error: Device has no internet connection (ping 8.8.8.8 failed)." >&2
+    echo "Connect the phone to Wi-Fi before running this script." >&2
+    exit 1
+fi
+
+echo ""
 echo "WARNING: Installing a fresh Alpine Linux root will overwrite any existing Alpine filesystem and ALL data inside it will be lost."
 read -rp "Install fresh Alpine Linux root? [y/N]: " INSTALL_ROOT
 
@@ -31,28 +60,8 @@ read -rp "Install boot-alpine.sh to Magisk (/data/adb/service.d/)? [y/N]: " INST
 echo ""
 read -rp "Reboot the phone after installation? [y/N]: " DO_REBOOT
 
-echo "==> Waiting for ADB device..."
-adb wait-for-device
-
-echo "==> Checking device model and root access..."
-DEVICE_INFO="$(adb shell "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model; getprop ro.build.display.id; getprop ro.build.fingerprint" | tr -d '\r')"
-if ! grep -iqE 'meizu|flyme' <<< "$DEVICE_INFO"; then
-    echo "WARNING: Connected device does not appear to be a Meizu/Flyme phone:" >&2
-    echo "$DEVICE_INFO" >&2
-    read -rp "Continue anyway? [y/N]: " CONTINUE_NON_MEIZU
-    if [[ ! "$CONTINUE_NON_MEIZU" =~ ^[Yy]$ ]]; then
-        echo "Aborted." >&2
-        exit 1
-    fi
-fi
-
-if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
-    echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
-    echo "Please root the phone with Magisk and grant ADB shell root access first." >&2
-    exit 1
-fi
-
 if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
+
     ALPINE_VER="3.24.4"
     ALPINE_BRANCH="v3.24"
     ALPINE_TGZ="$SCRIPTS_DIR/alpine-minirootfs-${ALPINE_VER}-aarch64.tar.gz"

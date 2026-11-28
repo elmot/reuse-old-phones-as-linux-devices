@@ -72,7 +72,7 @@ if dumpsys window policy | grep -q "mShowingLockscreen=true"; then
 
     release_wakelock
     log "Launching power-and-status-daemon.py $AUTO_FLAG"
-    /data/local/start-alpine.sh /usr/bin/python3 /usr/local/bin/power-and-status-daemon.py $AUTO_FLAG
+    /data/local/start-alpine.sh /usr/bin/python3 /usr/local/bin/power-and-status-daemon.py $AUTO_FLAG >> "$LOG" 2>&1
     RC=$?
     if [ "$RC" -eq 42 ]; then
         log "Shutdown requested by power-and-status-daemon.py"

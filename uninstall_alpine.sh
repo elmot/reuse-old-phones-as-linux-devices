@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-read -rp "Remove auto-boot-charger.sh from Magisk? [y/N]: " RM_CHARGER
-read -rp "Remove boot-alpine.sh from Magisk? [y/N]: " RM_BOOT
-read -rp "Remove Alpine filesystem and start script? ALL Alpine data will be lost! [y/N]: " RM_ALPINE
-read -rp "Reboot the phone after uninstall? [y/N]: " DO_REBOOT
-
 echo "==> Waiting for ADB device..."
 adb wait-for-device
 
@@ -25,6 +20,12 @@ if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
     echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
     exit 1
 fi
+
+echo ""
+read -rp "Remove auto-boot-charger.sh from Magisk? [y/N]: " RM_CHARGER
+read -rp "Remove boot-alpine.sh from Magisk? [y/N]: " RM_BOOT
+read -rp "Remove Alpine filesystem and start script? ALL Alpine data will be lost! [y/N]: " RM_ALPINE
+read -rp "Reboot the phone after uninstall? [y/N]: " DO_REBOOT
 
 if [[ "$RM_CHARGER" =~ ^[Yy]$ ]]; then
     echo "==> Removing auto-boot-charger.sh..."
