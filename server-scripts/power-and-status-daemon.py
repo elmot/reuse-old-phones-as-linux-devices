@@ -35,7 +35,11 @@ EXIT_SHUTDOWN = 42
 AUTO_ON = "--auto-on" in sys.argv
 
 
-def parse_title():
+SERVER_NAME_PATH = "/etc/server-name.txt"
+SERVER_STATUS_PATH = "/var/server-status.txt"
+
+
+def parse_default_title():
     if "--title" in sys.argv:
         idx = sys.argv.index("--title")
         if idx + 1 < len(sys.argv) and sys.argv[idx + 1].strip():
@@ -43,7 +47,27 @@ def parse_title():
     return "ALPINE SERVER"
 
 
-TITLE = parse_title()
+DEFAULT_TITLE = parse_default_title()
+
+
+def read_first_line(path):
+    try:
+        with open(path, "r") as f:
+            for line in f:
+                text = line.strip()
+                if text:
+                    return text
+    except OSError:
+        pass
+    return ""
+
+
+def get_title():
+    return read_first_line(SERVER_NAME_PATH) or DEFAULT_TITLE
+
+
+def get_server_status():
+    return read_first_line(SERVER_STATUS_PATH)
 
 
 def write_sysfs(path, value):
@@ -159,6 +183,51 @@ def get_system_info():
     return fs_info, cpu_load, cpu_temp
 
 
+def get_battery_status():
+    cap = None
+    bat_dir = "/sys/class/power_supply/battery"
+    if not os.path.isdir(bat_dir):
+        for p in sorted(glob.glob("/sys/class/power_supply/*/capacity")):
+            bat_dir = os.path.dirname(p)
+            break
+
+    try:
+        with open(os.path.join(bat_dir, "capacity"), "r") as f:
+            cap = int(f.read().strip())
+    except (OSError, ValueError):
+        pass
+
+    status = ""
+    try:
+        with open(os.path.join(bat_dir, "status"), "r") as f:
+            status = f.read().strip()
+    except OSError:
+        pass
+
+    sources = []
+    for name, label in (("ac", "AC"), ("usb", "USB")):
+        try:
+            with open(f"/sys/class/power_supply/{name}/online", "r") as f:
+                if f.read().strip() == "1":
+                    sources.append(label)
+        except OSError:
+            pass
+
+    if sources:
+        charger = "+".join(sources)
+    elif status in ("Charging", "Full"):
+        charger = "Connected"
+    else:
+        charger = "Disconnected"
+
+    if cap is not None:
+        battery = f"{cap}% ({status})" if status else f"{cap}%"
+    else:
+        battery = status or "N/A"
+
+    return battery, cap, charger
+
+
 def get_font(size):
     for p in (
         "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
@@ -216,8 +285,14 @@ def render_fb(lines):
 def screen_on():
     state, signal, ip_addr, usb_ip = get_wifi_status()
     fs_info, cpu_load, cpu_temp = get_system_info()
-    lines = [
-        (TITLE, "title", (100, 210, 255, 255)),
+    battery, cap, charger = get_battery_status()
+    bat_color = (255, 110, 90, 255) if (cap is not None and cap < 20) else (140, 240, 140, 255)
+    chg_color = (140, 240, 140, 255) if charger != "Disconnected" else (255, 180, 90, 255)
+    server_status = get_server_status()
+    lines = [(get_title(), "title", (100, 210, 255, 255))]
+    if server_status:
+        lines.append((server_status, "body", (230, 240, 255, 255)))
+    lines += [
         ("", "body", (255, 255, 255, 255)),
         ("Android UI is blocked.", "body", (255, 180, 90, 255)),
         ("Screen turns off in 1 min.", "body", (220, 220, 220, 255)),
@@ -226,6 +301,8 @@ def screen_on():
         (f"Signal  : {signal}", "body", (140, 240, 140, 255)),
         (f"Wi-Fi IP: {ip_addr}", "body", (140, 240, 140, 255)),
         (f"USB IP  : {usb_ip}", "body", (140, 240, 140, 255)),
+        (f"Battery : {battery}", "body", bat_color),
+        (f"Charger : {charger}", "body", chg_color),
         (f"FS (/)  : {fs_info}", "body", (180, 220, 255, 255)),
         (f"Load    : {cpu_load}", "body", (180, 220, 255, 255)),
         (f"Temp    : {cpu_temp}", "body", (180, 220, 255, 255)),
@@ -243,8 +320,11 @@ def screen_on():
 
 
 def show_shutdown_screen():
-    lines = [
-        (TITLE, "title", (100, 210, 255, 255)),
+    server_status = get_server_status()
+    lines = [(get_title(), "title", (100, 210, 255, 255))]
+    if server_status:
+        lines.append((server_status, "body", (230, 240, 255, 255)))
+    lines += [
         ("", "body", (255, 255, 255, 255)),
         ("Shutting down...", "title", (255, 140, 100, 255)),
         ("Syncing & unmounting Alpine.", "body", (220, 220, 220, 255)),

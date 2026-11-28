@@ -5,16 +5,16 @@ echo "==> Waiting for ADB device..."
 adb wait-for-device
 
 echo "==> Detecting device and root access..."
-MANUFACTURER="$(adb shell "getprop ro.product.manufacturer" | tr -d '\r\n')"
-MODEL="$(adb shell "getprop ro.product.model" | tr -d '\r\n')"
+MANUFACTURER="$(adb shell "getprop ro.product.manufacturer" </dev/null | tr -d '\r\n')"
+MODEL="$(adb shell "getprop ro.product.model" </dev/null | tr -d '\r\n')"
 echo "    Device: ${MANUFACTURER} ${MODEL}"
 
-if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
+if ! adb shell "su -mm -c id" </dev/null 2>/dev/null | grep -q "uid=0(root)"; then
     echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
     exit 1
 fi
 
-ROOT_MGR="$(adb shell "su -mm -c '[ -d /data/adb ] && echo MAGISK || { [ -x /system/xbin/daemonsu ] && echo SUPERSU || echo UNKNOWN; }'" | tr -d '\r\n')"
+ROOT_MGR="$(adb shell "su -mm -c '[ -d /data/adb ] && echo MAGISK || { [ -x /system/xbin/daemonsu ] && echo SUPERSU || echo UNKNOWN; }'" </dev/null | tr -d '\r\n')"
 
 echo ""
 RM_CHARGER="n"

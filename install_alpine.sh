@@ -9,10 +9,10 @@ echo "==> Waiting for ADB device..."
 adb wait-for-device
 
 echo "==> Detecting device, architecture, and root access..."
-MANUFACTURER="$(adb shell "getprop ro.product.manufacturer" | tr -d '\r\n')"
-MODEL="$(adb shell "getprop ro.product.model" | tr -d '\r\n')"
-ABI="$(adb shell "getprop ro.product.cpu.abi" | tr -d '\r\n')"
-ANDROID_VER="$(adb shell "getprop ro.build.version.release" | tr -d '\r\n')"
+MANUFACTURER="$(adb shell "getprop ro.product.manufacturer" </dev/null | tr -d '\r\n')"
+MODEL="$(adb shell "getprop ro.product.model" </dev/null | tr -d '\r\n')"
+ABI="$(adb shell "getprop ro.product.cpu.abi" </dev/null | tr -d '\r\n')"
+ANDROID_VER="$(adb shell "getprop ro.build.version.release" </dev/null | tr -d '\r\n')"
 
 case "$ABI" in
     arm64-v8a)   ALPINE_ARCH="aarch64" ;;
@@ -25,21 +25,21 @@ case "$ABI" in
         ;;
 esac
 
-if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
+if ! adb shell "su -mm -c id" </dev/null 2>/dev/null | grep -q "uid=0(root)"; then
     echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
     echo "Please root the phone (Magisk or SuperSU) and grant ADB shell root access first." >&2
     exit 1
 fi
 
-ROOT_MGR="$(adb shell "su -mm -c '[ -d /data/adb ] && echo MAGISK || { [ -x /system/xbin/daemonsu ] && echo SUPERSU || echo UNKNOWN; }'" | tr -d '\r\n')"
-NEED_BB="$(adb shell "[ -x /system/bin/tar ] && [ -x /system/bin/losetup ] && [ -x /system/bin/chroot ] && echo 0 || echo 1" | tr -d '\r\n')"
+ROOT_MGR="$(adb shell "su -mm -c '[ -d /data/adb ] && echo MAGISK || { [ -x /system/xbin/daemonsu ] && echo SUPERSU || echo UNKNOWN; }'" </dev/null | tr -d '\r\n')"
+NEED_BB="$(adb shell "[ -x /system/bin/tar ] && [ -x /system/bin/losetup ] && [ -x /system/bin/chroot ] && echo 0 || echo 1" </dev/null | tr -d '\r\n')"
 
 echo "    Device       : ${MANUFACTURER} ${MODEL} (Android ${ANDROID_VER}, ABI ${ABI} -> Alpine ${ALPINE_ARCH})"
 echo "    Root manager : ${ROOT_MGR}"
 echo "    BusyBox help : $([ "$NEED_BB" = "1" ] && echo "will install to /data/local/bin" || echo "not needed")"
 
 echo "==> Checking internet connectivity on device..."
-if ! adb shell "ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 && echo NET_OK" | grep -q "NET_OK"; then
+if ! adb shell "ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 && echo NET_OK" </dev/null | grep -q "NET_OK"; then
     echo "Error: Device has no internet connection (ping 8.8.8.8 failed)." >&2
     echo "Connect the phone to Wi-Fi before running this script." >&2
     exit 1
@@ -197,10 +197,12 @@ if [ -f /data/local/tmp/power-and-status-daemon.py ]; then
     chmod 755 "$MNT/usr/local/bin/power-and-status-daemon.py"
 fi
 
-echo "==> Configuring DNS (/etc/resolv.conf & /etc/udhcpc/udhcpc.conf)..."
+echo "==> Configuring DNS (/etc/resolv.conf & /etc/udhcpc/udhcpc.conf) and /etc/server-name.txt..."
 $BB printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$MNT/etc/resolv.conf"
 mkdir -p "$MNT/etc/udhcpc"
 echo 'NO_DNS="rndis0"' > "$MNT/etc/udhcpc/udhcpc.conf"
+MODEL="$(getprop ro.product.model 2>/dev/null)"
+echo "${MODEL:-ALPINE} - ALPINE SERVER" > "$MNT/etc/server-name.txt"
 
 echo "==> Writing start script $START..."
 cat > "$START" <<'SH'
