@@ -1,19 +1,46 @@
 #!/system/bin/sh
 # Run after boot: wait for Android to finish booting, start daemonized Alpine/sshd,
 # wait 1 minute, and if screen is still locked: kill Android UI, turn off backlight,
-# and run the power-button status/shutdown daemon.
+# enable USB RNDIS gadget networking (DHCP client), and run power-daemon.py.
+
+LOG="/data/local/tmp/boot-alpine.log"
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null || true
+}
+
+# Hold a kernel wakelock while waiting for boot and the 60s unlock window.
+# Without this, when booted on battery without Wi-Fi, Android can enter deep
+# sleep during `sleep 60` (pausing CLOCK_MONOTONIC) so Android UI never stops.
+WAKELOCK="boot_alpine"
+acquire_wakelock() {
+    echo "$WAKELOCK" > /sys/power/wake_lock 2>/dev/null || true
+}
+release_wakelock() {
+    echo "$WAKELOCK" > /sys/power/wake_unlock 2>/dev/null || true
+}
+trap release_wakelock EXIT
+
+: > "$LOG" 2>/dev/null || true
+log "boot-alpine.sh started"
+acquire_wakelock
 
 until [ "$(getprop sys.boot_completed)" = "1" ]; do
     sleep 2
 done
+log "sys.boot_completed=1"
 
-# Mount Alpine chroot and start sshd daemon in the background
-/data/local/start-alpine.sh /bin/sh -c 'exit 0'
+# Mount Alpine chroot and start dnsmasq + sshd daemons in the background
+if /data/local/start-alpine.sh /bin/sh -c 'exit 0' >> "$LOG" 2>&1; then
+    log "Alpine chroot started"
+else
+    log "WARNING: start-alpine.sh exited with $?"
+fi
 
 # Give the user 1 minute to unlock the screen if interactive Android access is needed
 sleep 60
 
 if dumpsys window policy | grep -q "mShowingLockscreen=true"; then
+    log "Screen still locked; stopping Android UI"
     stop
     echo 0 > /sys/class/leds/lcd-backlight/brightness 2>/dev/null || true
 
@@ -27,51 +54,36 @@ if dumpsys window policy | grep -q "mShowingLockscreen=true"; then
         mkdir -p /data/local/alpine/etc/udhcpc
         grep -qxF 'NO_DNS="rndis0"' /data/local/alpine/etc/udhcpc/udhcpc.conf 2>/dev/null || \
             echo 'NO_DNS="rndis0"' >> /data/local/alpine/etc/udhcpc/udhcpc.conf
-        ip link set rndis0 up
-        /data/local/start-alpine.sh /sbin/udhcpc -i rndis0 -b -S -p /run/udhcpc-rndis0.pid
+        ip rule del lookup main prio 25000 2>/dev/null || true
+        ip rule add lookup main prio 25000 2>/dev/null || true
+        ip link set rndis0 up 2>/dev/null || true
+        /data/local/start-alpine.sh /sbin/udhcpc -i rndis0 -b -S -p /run/udhcpc-rndis0.pid >> "$LOG" 2>&1 || true
+        log "USB RNDIS gadget enabled (DHCP client started on rndis0)"
+    else
+        log "WARNING: rndis0 interface did not appear"
     fi
 
-    sync_dns() {
-        DNS_OUT=""
-        for prop in net.dns1 net.dns2; do
-            ip="$(getprop "$prop" 2>/dev/null)"
-            case "$ip" in
-                ""|fe80:*) ;;
-                *) DNS_OUT="${DNS_OUT}nameserver ${ip}\n" ;;
-            esac
-        done
-        DNS_OUT="${DNS_OUT}nameserver 8.8.8.8\nnameserver 1.1.1.1\n"
-        if [ -x /data/local/alpine/usr/sbin/dnsmasq ]; then
-            TARGET="/data/local/alpine/run/upstream-resolv.conf"
-        else
-            TARGET="/data/local/alpine/etc/resolv.conf"
-        fi
-        NEW="$(printf '%b' "$DNS_OUT")"
-        if [ "$(cat "$TARGET" 2>/dev/null)" != "$NEW" ]; then
-            printf '%s\n' "$NEW" > "${TARGET}.tmp" && mv "${TARGET}.tmp" "$TARGET"
-        fi
-    }
-
-    sync_dns
-    (
-        ip monitor addr | while read -r _; do
-            sleep 1
-            sync_dns
-        done
-    ) &
-    DNS_WATCH_PID=$!
+    if [ -x /data/local/net-watch.sh ]; then
+        /data/local/net-watch.sh &
+    fi
 
     AUTO_FLAG=""
     [ -x /data/adb/post-fs-data.d/auto-boot-charger.sh ] && AUTO_FLAG="--auto-on"
 
-    /data/local/start-alpine.sh /usr/bin/python3 /usr/local/bin/power-daemon.py $AUTO_FLAG
+    release_wakelock
+    log "Launching power-and-status-daemon.py $AUTO_FLAG"
+    /data/local/start-alpine.sh /usr/bin/python3 /usr/local/bin/power-and-status-daemon.py $AUTO_FLAG
     RC=$?
     if [ "$RC" -eq 42 ]; then
-        kill "$DNS_WATCH_PID" 2>/dev/null || true
-        pkill -f "ip monitor addr" 2>/dev/null || true
+        log "Shutdown requested by power-and-status-daemon.py"
+        if [ -f /data/local/tmp/net-watch.pid ]; then
+            kill "$(cat /data/local/tmp/net-watch.pid)" 2>/dev/null || true
+        fi
+        pkill -f "ip monitor addr link" 2>/dev/null || true
         pkill -x udhcpc 2>/dev/null || true
         pkill -x dnsmasq 2>/dev/null || true
         pkill -x sshd 2>/dev/null || true
+        ip rule del lookup main prio 25000 2>/dev/null || true
         sync
         MNT="/data/local/alpine"
         for sub in "$MNT/dev/pts" "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/tmp" "$MNT"; do
@@ -79,4 +91,7 @@ if dumpsys window policy | grep -q "mShowingLockscreen=true"; then
         done
         /system/bin/reboot -p
     fi
+else
+    log "Screen was unlocked; keeping Android UI running"
+    release_wakelock
 fi

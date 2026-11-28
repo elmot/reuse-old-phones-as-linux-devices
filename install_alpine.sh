@@ -34,6 +34,24 @@ read -rp "Reboot the phone after installation? [y/N]: " DO_REBOOT
 echo "==> Waiting for ADB device..."
 adb wait-for-device
 
+echo "==> Checking device model and root access..."
+DEVICE_INFO="$(adb shell "getprop ro.product.manufacturer; getprop ro.product.brand; getprop ro.product.model; getprop ro.build.display.id; getprop ro.build.fingerprint" | tr -d '\r')"
+if ! grep -iqE 'meizu|flyme' <<< "$DEVICE_INFO"; then
+    echo "WARNING: Connected device does not appear to be a Meizu/Flyme phone:" >&2
+    echo "$DEVICE_INFO" >&2
+    read -rp "Continue anyway? [y/N]: " CONTINUE_NON_MEIZU
+    if [[ ! "$CONTINUE_NON_MEIZU" =~ ^[Yy]$ ]]; then
+        echo "Aborted." >&2
+        exit 1
+    fi
+fi
+
+if ! adb shell "su -mm -c id" 2>/dev/null | grep -q "uid=0(root)"; then
+    echo "Error: Device is not rooted (or root access via 'su -mm' was denied)." >&2
+    echo "Please root the phone with Magisk and grant ADB shell root access first." >&2
+    exit 1
+fi
+
 if [[ "$INSTALL_ROOT" =~ ^[Yy]$ ]]; then
     ALPINE_VER="3.24.4"
     ALPINE_BRANCH="v3.24"
@@ -111,9 +129,9 @@ grep -q " $MNT " /proc/mounts || { echo "Failed to mount $IMG" >&2; exit 1; }
 echo "==> Unpacking Alpine rootfs into $MNT..."
 tar -xf "$TMP" -C "$MNT"
 rm -f "$TMP"
-if [ -f /data/local/tmp/power-daemon.py ]; then
-    mv /data/local/tmp/power-daemon.py "$MNT/usr/local/bin/power-daemon.py"
-    chmod 755 "$MNT/usr/local/bin/power-daemon.py"
+if [ -f /data/local/tmp/power-and-status-daemon.py ]; then
+    mv /data/local/tmp/power-and-status-daemon.py "$MNT/usr/local/bin/power-and-status-daemon.py"
+    chmod 755 "$MNT/usr/local/bin/power-and-status-daemon.py"
 fi
 
 echo "==> Configuring DNS (/etc/resolv.conf & /etc/udhcpc/udhcpc.conf)..."
@@ -207,10 +225,10 @@ echo "==> Verifying Alpine & network, then installing OpenSSH, sudo, and display
 '
 EOF
 
-    echo "==> Pushing Alpine tarball, setup script, and power-daemon.py..."
+    echo "==> Pushing Alpine tarball, setup script, and power-and-status-daemon.py..."
     adb push "$TAR_TMP" "$TMP"
     adb push "$SETUP_TMP" /data/local/tmp/setup.sh
-    adb push "$SCRIPTS_DIR/power-daemon.py" /data/local/tmp/power-daemon.py
+    adb push "$SCRIPTS_DIR/power-and-status-daemon.py" /data/local/tmp/power-and-status-daemon.py
     echo "==> Running setup on device..."
     adb shell "su -mm -c 'sh /data/local/tmp/setup.sh \"$PASS_B64\" && rm -f /data/local/tmp/setup.sh'"
 fi
@@ -222,9 +240,10 @@ if [[ "$INSTALL_CHARGER" =~ ^[Yy]$ ]]; then
 fi
 
 if [[ "$INSTALL_BOOT" =~ ^[Yy]$ ]]; then
-    echo "==> Installing boot-alpine.sh to /data/adb/service.d/..."
+    echo "==> Installing boot-alpine.sh and net-watch.sh..."
     adb push "$SCRIPTS_DIR/boot-alpine.sh" /data/local/tmp/boot-alpine.sh
-    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh'"
+    adb push "$SCRIPTS_DIR/net-watch.sh" /data/local/tmp/net-watch.sh
+    adb shell "su -mm -c 'mkdir -p /data/adb/service.d && mv /data/local/tmp/boot-alpine.sh /data/adb/service.d/boot-alpine.sh && chmod 755 /data/adb/service.d/boot-alpine.sh && mv /data/local/tmp/net-watch.sh /data/local/net-watch.sh && chmod 755 /data/local/net-watch.sh'"
 fi
 
 if [[ "$DO_REBOOT" =~ ^[Yy]$ ]]; then

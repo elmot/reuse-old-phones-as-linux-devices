@@ -1,6 +1,6 @@
 # Meizu U10 Root, CA Certificates & Alpine Linux Setup
 
-> **Intended Use:** This setup turns the Meizu U10 into a headless Wi-Fi home server (e.g., hosting websites, running Home Assistant). It is not intended to use cellular networking, Bluetooth, audio, or other phone peripherals.
+> **Intended Use:** This setup turns the Meizu U10 into a headless Wi-Fi home server (e.g., hosting websites, running home automation). It is not intended to use cellular networking, Bluetooth, audio, or other phone peripherals.
 
 ## Requirements
 
@@ -29,8 +29,9 @@
    ```bash
    python mtkclient/mtk.py r boot dump/boot.bin
    ```
-2. **Install Magisk** on the phone and copy `boot.bin` to internal storage:
+2. **Download & push Magisk v30.7** (or install via ADB) and copy `boot.bin` to internal storage:
    ```bash
+   ./push_magisk.sh
    adb install Magisk-v30.7.apk
    adb push dump/boot.bin /sdcard/Download/boot.bin
    ```
@@ -113,10 +114,12 @@ Android 6.0 ships outdated root CA certificates. It's better to replace them wit
 
 ## 5. Optional Boot Automation Scripts (Magisk)
 
-Two helper scripts are prepared in `server-scripts/` (they are **not** installed into Magisk automatically unless you confirm during `./install_alpine.sh`):
+Helper scripts in `server-scripts/` (only installed if confirmed during `./install_alpine.sh`):
 
-- [`server-scripts/auto-boot-charger.sh`](server-scripts/auto-boot-charger.sh): When the phone powers on into offline charger mode (`ro.bootmode=charger`), waits until battery capacity is over `3%` and reboots into Android.
-- [`server-scripts/boot-alpine.sh`](server-scripts/boot-alpine.sh): Waits until Android finishes booting (`sys.boot_completed=1`), starts the daemonized Alpine chroot (`sshd`), waits 1 minute, and if the screen is still locked: stops Android UI (`stop`), turns off the backlight, and launches [`server-scripts/power-daemon.py`](server-scripts/power-daemon.py) (installed to `/usr/local/bin/power-daemon.py` inside Alpine; short Power press shows Wi-Fi/IP, FS size/free, CPU load/temp, and instructions on `/dev/graphics/fb0` for 1 minute, 3s Power hold vibrates and shuts down gracefully).
+- [`server-scripts/auto-boot-charger.sh`](server-scripts/auto-boot-charger.sh): Boots the phone if a charder is connected and battery > `3%`.
+- [`server-scripts/boot-alpine.sh`](server-scripts/boot-alpine.sh): Starts Alpine (`sshd`) on boot; if the screen is still locked after 1 minute, stops Android UI, enables USB RNDIS networking (DHCP), and launches two daemons:
+  - [`server-scripts/net-watch.sh`](server-scripts/net-watch.sh): Watches connected networks (syncs DNS and handles USB gadget network DHCP on plug/unplug).
+  - [`server-scripts/power-and-status-daemon.py`](server-scripts/power-and-status-daemon.py): Shows status on short Power press (1 min) and shuts down gracefully on 3s Power hold.
 
 ---
 
