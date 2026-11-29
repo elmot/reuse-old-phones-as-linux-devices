@@ -1,7 +1,7 @@
 # Android Headless Alpine Linux Server Setup (Meizu U10 & Asus ZenFone 4)
 
 > **Intended Use:** Turns a rooted Android phone into a headless Wi-Fi / USB-RNDIS home server running Alpine Linux (`aarch64`, `x86`, `armhf`, `x86_64`). Verified on **Meizu U10** (Android 6.0, `aarch64`, Magisk) and **Asus ZenFone 4 `ASUS_T00I`** (Android 5.0, `x86`, SuperSU). It is not intended to use cellular networking, Bluetooth, audio, or other phone peripherals.
-
+![mEIZU-u10](MEIZU-U10-LINUX.jpg)
 ## Requirements
 
 - Meizu U10 phone running the latest official Android (6.0)
